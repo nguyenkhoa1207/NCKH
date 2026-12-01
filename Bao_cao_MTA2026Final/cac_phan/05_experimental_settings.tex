@@ -1,2 +1,56 @@
 \section{Experimental Settings}
 % Hieu: Tap du lieu, checkpoint, baseline, sieu tham so, seed va chi so.
+\label{sec:hieu-experimental-settings}
+\subsection{Datasets and Source Models}
+We evaluate online test-time adaptation on two binary classification tasks with a class-associated attribute. On ColoredMNIST, the task is to classify digits and the attribute is digit color. On Waterbirds, the task is to classify bird type and the attribute is the background (water or land). For label \(y\in\{0,1\}\) and attribute \(a\in\{0,1\}\), we use the group index \(g=2y+a\). The reference backbones follow the DeYO setup~\cite{lee2024deyo}.
+
+\begin{table}[!htbp]
+\caption{\enspace Evaluation data and source models in the saved seed-2024 run. Group counts are ordered by \(g=0,1,2,3\).}
+\label{tab:hieu-datasets}
+\centering\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+& ColoredMNIST & Waterbirds \\
+\midrule
+Evaluation file & \texttt{test.pt} & HDF5 test split \\
+Images & 20,000 & 5,794 \\
+Resolution & \(28\times28\) & \(224\times224\) (resized) \\
+Images per group & \(7155,3021,2929,6895\) & \(2255,2255,642,642\) \\
+Source backbone & ResNet-18-BN & ResNet-50-BN \\
+Channel mean & \((0.1307,0.1307,0)\) & \((0.485,0.456,0.406)\) \\
+Channel SD & \((0.3081,0.3081,0.3081)\) & \((0.229,0.224,0.225)\) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Online Evaluation and Baseline}
+In the confirmed run, the branches start from the same source checkpoint and use the same test-image order and batch boundaries. We score each batch using the state at the start of that batch, then adapt from its unlabeled images. Labels and attributes are used to compute evaluation metrics. The DeYO baseline adapts batch-normalization (BN) affine parameters on unprompted inputs. In the confirmed uncoupled VP branch, DeYO also uses unprompted inputs, while VP uses DeYO's selected samples and weights to learn a shared RGB prompt for subsequent batches. A batch with an empty selection skips both updates. The saved run audited the initial checkpoint, image order, batch hashes, raw DeYO predictions, selection masks and final DeYO states across branches.
+
+\subsection{Confirmed Run and Exploratory Grid Comparison}
+The saved seed-2024 run used an uncoupled \(16\times16\) grid with the KL coefficient set to zero. Its ID is \texttt{20261116\_140552\_7fb45c}. VP minimizes weighted marginal entropy across three views (original, grayscale and color jitter). The shared \(3\times G\times G\) grid starts at zero and is bilinearly resized to image resolution. Each coefficient is projected to \([-\epsilon,\epsilon]\) after the prompt update. The \(8\times8\) and \(16\times16\) grids contain 192 and 768 RGB coefficients, respectively. The local DeYO baseline applies entropy filtering on ColoredMNIST and uses the same learning rate on both datasets. DeYO Appendix E.3 specifies a different ColoredMNIST protocol~\cite{lee2024deyo}.
+
+\begin{table}[!htbp]
+\caption{\enspace Run settings confirmed for seed 2024. Thresholds are given as (entropy cutoff, entropy reference). PLPD denotes pseudo-label probability difference.}
+\label{tab:hieu-hyperparameters}
+\centering\small
+\begin{tabular}{@{}lp{0.69\linewidth}@{}}
+\toprule
+Component & Setting \\
+\midrule
+Test stream & One shuffled pass, batch size 64, final partial batch retained \\
+DeYO optimization & SGD, learning rate \(0.00125\), momentum \(0.9\), one step per nonempty selected batch \\
+DeYO selection & \(4\times4\) patch shuffle, PLPD threshold \(0.5\), entropy and PLPD filters and weights enabled \\
+Entropy thresholds & ColoredMNIST \((\ln 2,\ln 2)\), Waterbirds \((0.5\ln 2,0.4\ln 2)\) \\
+VP optimization & SGD, learning rate \(0.02\), zero momentum and weight decay, gradient \(L_2\) norm clipped at \(1\) \\
+VP geometry and views & \(16\times16\), \(\epsilon=16/255\) in \([0,1]\) pixel units, strong views enabled, jitter \(0.4\) \\
+Coupling and KL & \texttt{RGB\_COUPLED=False}, \texttt{RGB\_LAMBDA\_INV=0} \\
+Environment & Kaggle, NVIDIA Tesla T4, PyTorch 2.11.0+cu130 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The exploratory experiment compares DeYO with both VP grids in two batches of runs. The first uses seeds 2019, 2020 and 2021. The second uses 2022, 2024, 2026, 2028, 2030, 2032 and 2034. Both grids use the archive label \texttt{deyo\_\allowbreak vp\_\allowbreak coupled}. The coupling flag and KL coefficient for the remaining grid runs require their saved configuration files.
+
+\subsection{Metrics and Analysis}
+Micro accuracy is the fraction of correct predictions across all test images. We also report the unweighted mean of the four per-group accuracies and the minimum of those accuracies within each run. Group coverage is the fraction of images in a group selected by DeYO. The paired change for an accuracy metric \(A\) is \(\Delta_s=A_{\mathrm{VP},s}-A_{\mathrm{DeYO},s}\) at seed \(s\), expressed in percentage points (pp). We report sample standard deviations (SDs, denominator \(n-1\)) across ten seeds. The two-sided interval \(\bar{\Delta}\pm t_{0.975,9}\operatorname{SD}(\Delta)/\sqrt{10}\) summarizes uncertainty over the paired runs. The intervals are exploratory and unadjusted for multiple comparisons.
+
