@@ -1,0 +1,157 @@
+% !TEX root = ../main.tex
+% Scope: RGB grid prompt, batch processing order, prompt loss, and pseudocode.
+% Working variant: decoupled VP, three views, and no additional invariance KL term.
+% TODO (Tuan/Hieu): Reconcile the five-seed run and ten-seed grid comparison.
+% Confirm grid sizes, epsilon, prompt learning rate, view construction,
+% and coupled/KL flags against the saved configurations before final submission.
+\section{Proposed Method}
+\label{sec:proposed-method}
+
+\subsection{RGB Grid Prompt}
+\label{subsec:rgb-prompt}
+
+Let $f_{\theta_t}$ be the backbone and $B_t=\{x_i\}_{i=1}^{n_t}$ the batch of normalized test images at step $t$, where $x_i\in\mathbb{R}^{3\times H\times W}$. The prompt is a shared RGB grid
+\begin{equation}
+    \delta_t\in\mathbb{R}^{1\times3\times g\times g},
+    \qquad N_{\mathrm{prompt}}=3g^2.
+    \label{eq:prompt-grid}
+\end{equation}
+Here, $g$ is the grid resolution along each spatial dimension, and each grid location stores one offset per RGB channel. The leading dimension broadcasts the same prompt across images, so the method learns one shared grid rather than a separate prompt for every image. At the start of each independent dataset--seed run, the source checkpoint is restored, $\delta_0=0$, and both optimizers are initialized with fresh states. The prompt is retained across batches within that run and reset when a new run begins. Zero initialization makes the first prediction use the unmodified input, while subsequent batches use the prompt learned from preceding batches.
+
+For a normalized image $x$, let $\mu$ and $\sigma$ denote the channel-wise normalization statistics. Recover the pixel values and upsample the grid by bilinear interpolation:
+\begin{equation}
+    u=x\odot\sigma+\mu,\qquad
+    r_{\delta}=\operatorname{Resize}_{\mathrm{bilinear}}(\delta,H,W).
+    \label{eq:pixel-and-resize}
+\end{equation}
+In~\eqref{eq:pixel-and-resize}, $\odot$ denotes element-wise multiplication. Recovering $u$ allows the perturbation bound to be specified on the pixel scale. Interpolation uses \texttt{align\_corners=False} and spreads the low-resolution grid offsets over the image; an individual grid parameter can therefore affect multiple pixels. Before addition, the residual is bounded in pixel space and clipped to preserve valid pixel values:
+\begin{align}
+    r_{\delta}^{\epsilon}
+    &=\operatorname{clip}(r_{\delta},-\epsilon,\epsilon),
+    \label{eq:residual-bound}\\
+    r_{\delta}^{\mathrm{valid}}(u)
+    &=\min\!\left(\max(r_{\delta}^{\epsilon},-u),1-u\right).
+    \label{eq:pixel-bound}
+\end{align}
+Equation~\eqref{eq:residual-bound} limits the residual magnitude to $\epsilon$. Equation~\eqref{eq:pixel-bound} further restricts it to the available range at each pixel: for a pixel already near one, a positive offset may be reduced to avoid exceeding one. All operations are element-wise, with broadcasting over batch and spatial dimensions where required. For valid input pixels, $u+r_{\delta}^{\mathrm{valid}}(u)\in[0,1]$. The prompted, normalized input is
+\begin{equation}
+    P_{\delta}(x)=x+\frac{r_{\delta}^{\mathrm{valid}}(u)}{\sigma}.
+    \label{eq:prompt-transform}
+\end{equation}
+Division by $\sigma$ in~\eqref{eq:prompt-transform} expresses the pixel residual in the normalized coordinates expected by the backbone. Thus, $\epsilon$ bounds the change in the pixel domain $[0,1]$, and $P_0(x)=x$. The same transformation is used for prediction and for every view in prompt learning. Although the grid is shared, the valid residual can differ between images because pixel-range clipping depends on each image.
+
+\subsection{Batch Processing Order}
+\label{subsec:batch-order}
+
+Each batch is processed in the following order.
+\begin{enumerate}
+    \item \textbf{Score predictions before adaptation.}
+    Using the current states $\theta_t,\delta_t$, compute and store
+    \begin{equation}
+        \hat y_{t,i}^{\mathrm{eval}}
+        =\underset{c}{\arg\max}\,
+        \left[\operatorname{softmax}
+        \left(f_{\theta_t}(P_{\delta_t}(x_i))\right)\right]_c.
+        \label{eq:prediction-before-update}
+    \end{equation}
+    These predictions are used to evaluate batch $t$. Evaluation uses the current prompt on the original image; it does not average the three views used to learn the prompt. Storing predictions at this stage prevents updates from the current batch from changing its reported predictions.
+
+    \item \textbf{Run DeYO on unprompted images.}
+    Compute entropy and pseudo-labels from the original normalized images $x_i$. Compute PLPD from $x_i$ and their patch-shuffled versions, reading both probabilities at the pseudo-label predicted from $x_i$. Apply the DeYO filters and retain the selected indices $S_t$ and sample weights $w_i$. Both are determined using $\theta_t$, before the BatchNorm update. Then update only the eligible BatchNorm affine parameters using the original images and the DeYO loss, obtaining $\theta_{t+1}$. Prompted images are not used for selection or BatchNorm adaptation.
+
+    \item \textbf{Update the prompt after BatchNorm adaptation.}
+    Hold parameters $\theta_{t+1}$ fixed, construct the views described below, and optimize only $\delta$ using the stored $S_t,w_i$. Gradients pass through the backbone to the prompt, but do not update backbone parameters.
+
+    \item \textbf{Retain the updated states.}
+    Clip the prompt gradient, perform one prompt optimizer step, and project the prompt onto its allowed range. Retain $\theta_{t+1},\delta_{t+1}$ for the next batch. Do not rescore batch $t$ using these updated states.
+\end{enumerate}
+If $S_t=\varnothing$, skip both adaptation steps and retain $\theta_{t+1}=\theta_t$ and $\delta_{t+1}=\delta_t$. Ground-truth labels and group labels are excluded from all adaptation steps.
+
+\subsection{Multi-View Prompt Loss}
+\label{subsec:prompt-loss}
+
+The three views are three appearance variants of the same image, not different camera viewpoints. They preserve its spatial layout and are constructed in pixel space before adding the prompt. With $u_i=x_i\odot\sigma+\mu$, their construction is as follows.
+\begin{enumerate}
+    \item \textbf{Original view.} Set $u_i^{(1)}=u_i$, preserving the original RGB values. This view keeps the prompt objective connected to the image appearance used for evaluation.
+    \item \textbf{Grayscale view.} Compute luminance and repeat it across three channels:
+    \begin{equation}
+        Y_i=0.299u_{i,R}+0.587u_{i,G}+0.114u_{i,B},\qquad
+        u_i^{(2)}=\operatorname{Repeat}_{3}(Y_i).
+        \label{eq:grayscale-view}
+    \end{equation}
+    All channels consequently have the same intensity at each pixel. This removes channel-specific color differences while preserving the spatial intensity pattern and maintaining the three-channel input required by the backbone.
+    \item \textbf{Color-jittered view.} Set $u_i^{(3)}=\operatorname{ColorJitter}(u_i)$ by perturbing brightness, contrast, and saturation within the configured ranges. Brightness changes overall lightness, contrast changes intensity differences, and saturation changes color strength. Unlike the grayscale view, this view varies color appearance without explicitly replacing all channels with the same luminance map. It introduces no spatial shuffling or cropping.
+\end{enumerate}
+The color-jittered view is sampled once for the batch and reused if forward recomputation is needed, so recomputation does not introduce a different training view. These appearance transformations are used only in prompt learning; they do not replace the patch-shuffle transformation used by DeYO to compute PLPD. Each view is normalized before prompting:
+\begin{equation}
+    T_v(x_i)=\frac{u_i^{(v)}-\mu}{\sigma},
+    \qquad v\in\{1,2,3\}.
+    \label{eq:normalized-views}
+\end{equation}
+Here, $T_v(x_i)$ is the normalized version of view $v$ and $T_1(x_i)=x_i$. The same prompt grid is applied to all three views, allowing one input correction to be optimized against their joint prediction objective. Using the backbone after the DeYO update, define
+\begin{align}
+    p_i^{(v)}(\delta)
+    &=\operatorname{softmax}\!\left(
+    f_{\theta_{t+1}}\!\left(P_{\delta}(T_v(x_i))\right)\right),
+    \label{eq:view-probability}\\
+    \bar p_i(\delta)
+    &=\frac{1}{3}\sum_{v=1}^{3}p_i^{(v)}(\delta).
+    \label{eq:mean-probability}
+\end{align}
+The vector $p_i^{(v)}$ contains the class probabilities for one image under one view. Equation~\eqref{eq:mean-probability} averages corresponding class probabilities across the three views of that image. It does not average pixels, logits, or predictions from different images. If the views confidently favor different classes, their mean distribution is less concentrated; if they confidently favor the same class, it is more concentrated. This is the quantity whose entropy is minimized.
+
+For $S_t\ne\varnothing$, normalize the DeYO weights over the selected samples:
+\begin{equation}
+    \tilde w_i=\frac{w_i}{\sum_{j\in S_t}w_j},
+    \qquad i\in S_t.
+    \label{eq:normalized-weight}
+\end{equation}
+Here, $w_i$ are the unnormalized weights returned by the original DeYO branch. Normalization makes their sum equal to one within $S_t$ while preserving their relative importance. A sample assigned a larger DeYO weight therefore contributes more to the prompt objective. This normalization applies only to the prompt loss and does not alter the DeYO loss.
+
+With $H(p)=-\sum_{c=1}^{C}p_c\log p_c$, where $C$ is the number of classes, the prompt loss is
+\begin{equation}
+    \mathcal L_{\mathrm{VP}}(\delta)
+    =\sum_{i\in S_t}\operatorname{stopgrad}(\tilde w_i)
+    H\!\left(\bar p_i(\delta)\right).
+    \label{eq:vp-loss}
+\end{equation}
+The operator $\operatorname{stopgrad}$ detaches the weights from the computation graph, so prompt learning treats the DeYO selection and weighting decisions as fixed. Gradients instead flow through the mean probabilities and prompted inputs to $\delta$. Entropy is computed after averaging probabilities across views of each image, rather than averaging separate view entropies or pooling predictions across the entire batch. Minimizing this loss encourages confident agreement across the three appearance variants, although agreement alone does not guarantee a correct prediction. No additional invariance KL term is included.
+
+Each view is forwarded separately as a full batch; only selected positions contribute directly to~\eqref{eq:vp-loss}. BatchNorm continues to use batch statistics without accumulating running statistics. Therefore, freezing backbone parameters does not remove dependence on batch composition. Views are not concatenated into a larger batch.
+
+With SGD without momentum, the prompt update is
+\begin{align}
+    G_t&=\left.\nabla_{\delta}\mathcal L_{\mathrm{VP}}(\delta)
+    \right|_{\delta=\delta_t},\\
+    \widehat G_t&=\frac{G_t}{\max(1,\|G_t\|_2/\gamma)},\\
+    \delta_{t+1}&=\operatorname{clip}
+    (\delta_t-\eta_{\mathrm{VP}}\widehat G_t,-\epsilon,\epsilon),
+    \label{eq:prompt-update}
+\end{align}
+Here, $G_t$ is the loss gradient with respect to the current grid, $\gamma>0$ is the gradient-norm bound, and $\eta_{\mathrm{VP}}$ is the prompt learning rate. The rescaling leaves $G_t$ unchanged when its norm is at most $\gamma$; otherwise, it reduces the norm to $\gamma$ without changing the gradient direction. One SGD step is then followed by element-wise projection of the grid onto $[-\epsilon,\epsilon]$. This projection constrains the stored prompt parameters; the pixel-wise constraint in~\eqref{eq:pixel-bound} is also applied whenever the prompt is attached to an image. The updated grid is used from the next batch onward.
+
+\subsection{Pseudocode}
+\label{subsec:pseudocode}
+
+\begin{center}
+\begin{minipage}{0.96\linewidth}
+\hrule
+\vspace{5pt}
+\textbf{Algorithm 1. DeYO with Decoupled RGB Prompting}
+
+\textbf{Input:} Source checkpoint $\theta_0$, batch stream $\{B_t\}$, and hyperparameters.\\
+\textbf{Initialize:} $\delta_0=0$; create fresh DeYO and prompt optimizers.\\
+\textbf{For each batch $B_t$:}
+\begin{enumerate}
+    \item Predict on $P_{\delta_t}(B_t)$ with $\theta_t$ and store predictions for evaluation.
+    \item Run DeYO selection on original images and patch-shuffled images; store $S_t,w_i$ before updating BatchNorm.
+    \item If $S_t=\varnothing$, keep both states unchanged and continue to the next batch.
+    \item Update eligible BatchNorm affine parameters on original images to obtain $\theta_{t+1}$.
+    \item Freeze backbone parameters; create original, grayscale, and color-jittered views of the full batch.
+    \item Apply the same prompt to each view; compute per-image mean probabilities and the weighted loss $\mathcal L_{\mathrm{VP}}$ on $S_t$.
+    \item Backpropagate to the prompt, clip the gradient norm, take one SGD step, and project the grid onto $[-\epsilon,\epsilon]$.
+    \item Retain $\theta_{t+1},\delta_{t+1}$ for the next batch; do not replace the stored predictions for batch $t$.
+\end{enumerate}
+\hrule
+\end{minipage}
+\end{center}

@@ -1,0 +1,156 @@
+% Phạm vi: lưới RGB, thứ tự xử lý batch, loss prompt và giả mã.
+% Biến thể đang mô tả: VP tách rời, ba góc nhìn, không thêm invariance KL.
+% TODO (Tuấn/Hiếu): Đối chiếu đợt 5 seed với đợt so sánh lưới 10 seed.
+% Xác nhận kích thước lưới, epsilon, tốc độ học prompt, cách tạo góc nhìn,
+% và các cờ coupled/KL bằng cấu hình đã lưu trước khi chốt bản cuối.
+\section{Phương pháp đề xuất}
+\label{sec:proposed-method}
+
+\subsection{Prompt dạng lưới RGB}
+\label{subsec:rgb-prompt}
+
+Gọi $f_{\theta_t}$ là backbone và $B_t=\{x_i\}_{i=1}^{n_t}$ là batch ảnh kiểm thử đã chuẩn hóa tại bước $t$, với $x_i\in\mathbb{R}^{3\times H\times W}$. Prompt là một lưới RGB dùng chung:
+\begin{equation}
+    \delta_t\in\mathbb{R}^{1\times3\times g\times g},
+    \qquad N_{\mathrm{prompt}}=3g^2.
+    \label{eq:prompt-grid}
+\end{equation}
+Ở đây, $g$ là độ phân giải lưới theo mỗi chiều không gian, và mỗi vị trí lưới lưu một giá trị điều chỉnh cho từng kênh RGB. Chiều đầu cho phép áp dụng cùng prompt lên các ảnh, nghĩa là phương pháp học một lưới dùng chung thay vì một prompt riêng cho từng ảnh. Khi bắt đầu mỗi lượt dataset--seed độc lập, mô hình được khôi phục từ checkpoint nguồn, $\delta_0=0$ và cả hai optimizer được khởi tạo với trạng thái mới. Prompt được giữ qua các batch trong cùng lượt và được reset khi bắt đầu lượt mới. Khởi tạo bằng không giúp lần dự đoán đầu tiên sử dụng đầu vào chưa bị điều chỉnh; các batch sau sử dụng prompt đã học từ những batch trước.
+
+Với ảnh đã chuẩn hóa $x$, gọi $\mu$ và $\sigma$ là các thống kê chuẩn hóa theo từng kênh. Khôi phục giá trị pixel và nội suy song tuyến tính lưới prompt:
+\begin{equation}
+    u=x\odot\sigma+\mu,\qquad
+    r_{\delta}=\operatorname{Resize}_{\mathrm{bilinear}}(\delta,H,W).
+    \label{eq:pixel-and-resize}
+\end{equation}
+Trong~\eqref{eq:pixel-and-resize}, $\odot$ là phép nhân theo từng phần tử. Việc khôi phục $u$ cho phép quy định giới hạn điều chỉnh trên thang giá trị pixel. Phép nội suy sử dụng \texttt{align\_corners=False} và phân bố các giá trị điều chỉnh của lưới độ phân giải thấp lên ảnh; vì vậy, một tham số lưới có thể ảnh hưởng đến nhiều pixel. Trước khi cộng vào ảnh, phần dư được giới hạn trong miền pixel và chặn theo giá trị ảnh để giữ pixel hợp lệ:
+\begin{align}
+    r_{\delta}^{\epsilon}
+    &=\operatorname{clip}(r_{\delta},-\epsilon,\epsilon),
+    \label{eq:residual-bound}\\
+    r_{\delta}^{\mathrm{valid}}(u)
+    &=\min\!\left(\max(r_{\delta}^{\epsilon},-u),1-u\right).
+    \label{eq:pixel-bound}
+\end{align}
+Phương trình~\eqref{eq:residual-bound} giới hạn biên độ phần dư ở mức $\epsilon$. Phương trình~\eqref{eq:pixel-bound} tiếp tục giới hạn phần dư theo khoảng giá trị còn cho phép tại từng pixel: nếu pixel đã gần một, phần bù dương có thể bị giảm để không vượt quá một. Các phép toán thực hiện theo từng phần tử, với cơ chế mở rộng kích thước theo batch và không gian khi cần. Với pixel đầu vào hợp lệ, $u+r_{\delta}^{\mathrm{valid}}(u)\in[0,1]$. Đầu vào sau khi gắn prompt, trong hệ chuẩn hóa, là
+\begin{equation}
+    P_{\delta}(x)=x+\frac{r_{\delta}^{\mathrm{valid}}(u)}{\sigma}.
+    \label{eq:prompt-transform}
+\end{equation}
+Phép chia cho $\sigma$ trong~\eqref{eq:prompt-transform} đưa phần dư pixel về hệ tọa độ chuẩn hóa mà backbone sử dụng. Như vậy, $\epsilon$ giới hạn mức thay đổi trong miền pixel $[0,1]$, và $P_0(x)=x$. Cùng phép biến đổi này được dùng khi dự đoán và cho mọi góc nhìn trong bước học prompt. Dù dùng chung lưới, phần dư hợp lệ có thể khác giữa các ảnh vì bước chặn theo miền pixel phụ thuộc vào từng ảnh.
+
+\subsection{Thứ tự xử lý một batch}
+\label{subsec:batch-order}
+
+Mỗi batch được xử lý theo thứ tự sau.
+\begin{enumerate}
+    \item \textbf{Chấm dự đoán trước khi thích nghi.}
+    Với trạng thái hiện tại $\theta_t,\delta_t$, tính và lưu
+    \begin{equation}
+        \hat y_{t,i}^{\mathrm{eval}}
+        =\underset{c}{\arg\max}\,
+        \left[\operatorname{softmax}
+        \left(f_{\theta_t}(P_{\delta_t}(x_i))\right)\right]_c.
+        \label{eq:prediction-before-update}
+    \end{equation}
+    Các dự đoán này được dùng để đánh giá batch $t$. Khi đánh giá, prompt hiện tại được áp dụng lên ảnh gốc; không lấy trung bình ba góc nhìn dùng để học prompt. Việc lưu dự đoán ở thời điểm này tránh để các cập nhật từ batch hiện tại làm thay đổi dự đoán được báo cáo cho chính batch đó.
+
+    \item \textbf{Chạy DeYO trên ảnh chưa gắn prompt.}
+    Tính entropy và nhãn giả từ ảnh gốc đã chuẩn hóa $x_i$. Tính PLPD từ $x_i$ và phiên bản patch-shuffle, lấy cả hai xác suất tại cùng nhãn giả dự đoán từ $x_i$. Áp dụng bộ lọc DeYO và lưu chỉ số mẫu được chọn $S_t$ cùng trọng số $w_i$. Cả hai được xác định bằng $\theta_t$, trước cập nhật BatchNorm. Sau đó, chỉ cập nhật các tham số affine của BatchNorm được phép học bằng ảnh gốc và loss DeYO, thu được $\theta_{t+1}$. Ảnh có prompt không được dùng để chọn mẫu hoặc thích nghi BatchNorm.
+
+    \item \textbf{Cập nhật prompt sau khi thích nghi BatchNorm.}
+    Giữ cố định tham số $\theta_{t+1}$, tạo các góc nhìn được mô tả bên dưới và chỉ tối ưu $\delta$ bằng $S_t,w_i$ đã lưu. Gradient đi qua backbone tới prompt nhưng không cập nhật tham số backbone.
+
+    \item \textbf{Giữ trạng thái sau cập nhật.}
+    Chặn gradient prompt, thực hiện một bước optimizer prompt và chiếu prompt về miền cho phép. Giữ $\theta_{t+1},\delta_{t+1}$ cho batch tiếp theo. Không chấm lại batch $t$ bằng các trạng thái vừa cập nhật.
+\end{enumerate}
+Nếu $S_t=\varnothing$, bỏ qua cả hai bước thích nghi và giữ $\theta_{t+1}=\theta_t$, $\delta_{t+1}=\delta_t$. Nhãn thật và nhãn nhóm không tham gia bất kỳ bước thích nghi nào.
+
+\subsection{Hàm mất mát prompt đa góc nhìn}
+\label{subsec:prompt-loss}
+
+Ba góc nhìn là ba phiên bản khác nhau về hình thức của cùng một ảnh, không phải ảnh chụp từ các vị trí camera khác nhau. Chúng giữ nguyên bố cục không gian và được tạo trong miền pixel trước khi cộng prompt. Với $u_i=x_i\odot\sigma+\mu$, cách tạo từng góc nhìn như sau.
+\begin{enumerate}
+    \item \textbf{Góc nhìn gốc.} Đặt $u_i^{(1)}=u_i$, giữ nguyên các giá trị RGB ban đầu. Góc nhìn này duy trì liên hệ giữa mục tiêu học prompt và hình thức ảnh dùng khi đánh giá.
+    \item \textbf{Góc nhìn xám.} Tính độ chói và lặp lại trên ba kênh:
+    \begin{equation}
+        Y_i=0.299u_{i,R}+0.587u_{i,G}+0.114u_{i,B},\qquad
+        u_i^{(2)}=\operatorname{Repeat}_{3}(Y_i).
+        \label{eq:grayscale-view}
+    \end{equation}
+    Khi đó, cả ba kênh có cùng cường độ tại mỗi pixel. Cách biến đổi này loại bỏ khác biệt màu giữa các kênh nhưng giữ phân bố cường độ theo không gian và duy trì đầu vào ba kênh mà backbone yêu cầu.
+    \item \textbf{Góc nhìn biến đổi màu.} Đặt $u_i^{(3)}=\operatorname{ColorJitter}(u_i)$ bằng cách thay đổi độ sáng, độ tương phản và độ bão hòa trong các khoảng đã cấu hình. Độ sáng điều chỉnh mức sáng tổng thể, độ tương phản điều chỉnh chênh lệch cường độ và độ bão hòa điều chỉnh mức đậm nhạt của màu. Khác với góc nhìn xám, góc nhìn này thay đổi hình thức màu sắc mà không chủ động thay cả ba kênh bằng cùng một bản đồ độ chói. Phép biến đổi không xáo trộn hoặc cắt vùng ảnh.
+\end{enumerate}
+Góc nhìn biến đổi màu được lấy mẫu một lần cho batch và tái sử dụng nếu cần tính lại forward, để bước tính lại không tạo ra một góc nhìn huấn luyện khác. Các phép biến đổi hình thức này chỉ dùng trong bước học prompt; chúng không thay thế phép patch-shuffle mà DeYO dùng để tính PLPD. Mỗi góc nhìn được chuẩn hóa trước khi gắn prompt:
+\begin{equation}
+    T_v(x_i)=\frac{u_i^{(v)}-\mu}{\sigma},
+    \qquad v\in\{1,2,3\}.
+    \label{eq:normalized-views}
+\end{equation}
+Ở đây, $T_v(x_i)$ là phiên bản đã chuẩn hóa của góc nhìn $v$ và $T_1(x_i)=x_i$. Cùng một lưới prompt được áp dụng lên cả ba góc nhìn, cho phép tối ưu một hiệu chỉnh đầu vào dựa trên mục tiêu dự đoán chung của chúng. Sử dụng backbone sau bước cập nhật DeYO, đặt
+\begin{align}
+    p_i^{(v)}(\delta)
+    &=\operatorname{softmax}\!\left(
+    f_{\theta_{t+1}}\!\left(P_{\delta}(T_v(x_i))\right)\right),
+    \label{eq:view-probability}\\
+    \bar p_i(\delta)
+    &=\frac{1}{3}\sum_{v=1}^{3}p_i^{(v)}(\delta).
+    \label{eq:mean-probability}
+\end{align}
+Vector $p_i^{(v)}$ chứa xác suất các lớp của một ảnh tại một góc nhìn. Phương trình~\eqref{eq:mean-probability} lấy trung bình xác suất của từng lớp tương ứng qua ba góc nhìn của ảnh đó. Phép tính này không lấy trung bình pixel, logit hoặc dự đoán từ các ảnh khác nhau. Nếu các góc nhìn tự tin nghiêng về những lớp khác nhau, phân phối trung bình sẽ kém tập trung hơn; nếu chúng cùng tự tin nghiêng về một lớp, phân phối trung bình sẽ tập trung hơn. Đây là đại lượng được dùng để tối thiểu hóa entropy.
+
+Với $S_t\ne\varnothing$, chuẩn hóa trọng số DeYO trên các mẫu được chọn:
+\begin{equation}
+    \tilde w_i=\frac{w_i}{\sum_{j\in S_t}w_j},
+    \qquad i\in S_t.
+    \label{eq:normalized-weight}
+\end{equation}
+Ở đây, $w_i$ là trọng số chưa chuẩn hóa do nhánh DeYO gốc trả về. Việc chuẩn hóa làm tổng trọng số bằng một trong $S_t$ nhưng giữ nguyên mức quan trọng tương đối giữa các mẫu. Vì vậy, mẫu được DeYO gán trọng số lớn hơn sẽ đóng góp nhiều hơn vào mục tiêu học prompt. Việc chuẩn hóa này chỉ áp dụng cho loss prompt, không thay đổi loss DeYO.
+
+Với $H(p)=-\sum_{c=1}^{C}p_c\log p_c$, trong đó $C$ là số lớp, loss prompt là
+\begin{equation}
+    \mathcal L_{\mathrm{VP}}(\delta)
+    =\sum_{i\in S_t}\operatorname{stopgrad}(\tilde w_i)
+    H\!\left(\bar p_i(\delta)\right).
+    \label{eq:vp-loss}
+\end{equation}
+Toán tử $\operatorname{stopgrad}$ tách trọng số khỏi đồ thị gradient, nên bước học prompt xem các quyết định chọn mẫu và gán trọng số của DeYO là cố định. Gradient được truyền qua xác suất trung bình và đầu vào có prompt tới $\delta$. Entropy được tính sau khi lấy trung bình xác suất qua các góc nhìn của từng ảnh, không phải trung bình entropy riêng từng góc nhìn hoặc gộp dự đoán của toàn batch. Tối thiểu hóa loss này khuyến khích dự đoán tự tin và đồng thuận giữa ba phiên bản hình thức, dù sự đồng thuận tự nó không bảo đảm dự đoán đúng. Không cộng thêm thành phần invariance KL.
+
+Mỗi góc nhìn được forward riêng bằng toàn bộ batch; chỉ các vị trí được chọn đóng góp trực tiếp vào~\eqref{eq:vp-loss}. BatchNorm tiếp tục dùng thống kê batch và không tích lũy running statistics. Vì vậy, giữ cố định tham số backbone không loại bỏ sự phụ thuộc vào thành phần batch. Các góc nhìn không được ghép thành một batch lớn.
+
+Với SGD không momentum, cập nhật prompt theo
+\begin{align}
+    G_t&=\left.\nabla_{\delta}\mathcal L_{\mathrm{VP}}(\delta)
+    \right|_{\delta=\delta_t},\\
+    \widehat G_t&=\frac{G_t}{\max(1,\|G_t\|_2/\gamma)},\\
+    \delta_{t+1}&=\operatorname{clip}
+    (\delta_t-\eta_{\mathrm{VP}}\widehat G_t,-\epsilon,\epsilon),
+    \label{eq:prompt-update}
+\end{align}
+Ở đây, $G_t$ là gradient của loss theo lưới hiện tại, $\gamma>0$ là giới hạn chuẩn gradient và $\eta_{\mathrm{VP}}$ là tốc độ học prompt. Phép đổi tỷ lệ giữ nguyên $G_t$ nếu chuẩn của nó không vượt quá $\gamma$; nếu vượt ngưỡng, chuẩn được giảm về $\gamma$ mà không thay đổi hướng gradient. Sau một bước SGD, từng phần tử lưới được chiếu về $[-\epsilon,\epsilon]$. Phép chiếu này giới hạn các tham số prompt được lưu; ràng buộc theo pixel trong~\eqref{eq:pixel-bound} cũng được áp dụng mỗi khi gắn prompt vào ảnh. Lưới sau cập nhật được sử dụng từ batch tiếp theo.
+
+\subsection{Giả mã}
+\label{subsec:pseudocode}
+
+\begin{center}
+\begin{minipage}{0.96\linewidth}
+\hrule
+\vspace{5pt}
+\textbf{Thuật toán 1. DeYO kết hợp prompt RGB tách rời}
+
+\textbf{Đầu vào:} Checkpoint nguồn $\theta_0$, luồng batch $\{B_t\}$ và các siêu tham số.\\
+\textbf{Khởi tạo:} $\delta_0=0$; tạo optimizer DeYO và optimizer prompt với trạng thái mới.\\
+\textbf{Với mỗi batch $B_t$:}
+\begin{enumerate}
+    \item Dự đoán trên $P_{\delta_t}(B_t)$ bằng $\theta_t$ và lưu dự đoán để đánh giá.
+    \item Chạy bộ chọn mẫu DeYO trên ảnh gốc và ảnh patch-shuffle; lưu $S_t,w_i$ trước khi cập nhật BatchNorm.
+    \item Nếu $S_t=\varnothing$, giữ nguyên hai trạng thái và chuyển sang batch tiếp theo.
+    \item Cập nhật các tham số affine BatchNorm được phép học trên ảnh gốc để thu được $\theta_{t+1}$.
+    \item Giữ cố định tham số backbone; tạo góc nhìn gốc, xám và biến đổi màu cho toàn batch.
+    \item Gắn cùng prompt vào mỗi góc nhìn; tính xác suất trung bình theo từng ảnh và loss có trọng số $\mathcal L_{\mathrm{VP}}$ trên $S_t$.
+    \item Truyền gradient về prompt, chặn chuẩn gradient, thực hiện một bước SGD và chiếu lưới về $[-\epsilon,\epsilon]$.
+    \item Giữ $\theta_{t+1},\delta_{t+1}$ cho batch tiếp theo; không thay thế dự đoán đã lưu của batch $t$.
+\end{enumerate}
+\hrule
+\end{minipage}
+\end{center}
