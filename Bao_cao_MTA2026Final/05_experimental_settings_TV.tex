@@ -1,0 +1,129 @@
+\section{Thiết lập thực nghiệm}
+% Hieu: Tap du lieu, checkpoint, baseline, sieu tham so, seed va chi so.
+\label{sec:hieu-experimental-settings}
+
+\subsection{Tập dữ liệu và mô hình nguồn}
+
+Chúng tôi đánh giá phương pháp thích nghi trực tuyến tại thời điểm kiểm thử (Online Test-Time Adaptation) trên hai bài toán phân loại nhị phân có thuộc tính liên quan đến nhãn lớp. Đối với ColoredMNIST, nhiệm vụ là phân loại chữ số, trong đó thuộc tính liên quan là màu sắc của chữ số. Đối với Waterbirds, nhiệm vụ là phân loại loài chim, trong đó thuộc tính liên quan là môi trường nền (mặt nước hoặc đất liền).
+
+Với nhãn lớp \(y\in\{0,1\}\) và thuộc tính \(a\in\{0,1\}\), chỉ số nhóm được xác định theo công thức \(g=2y+a\). Các kiến trúc mạng nền tham chiếu được lựa chọn theo thiết lập của phương pháp DeYO~\cite{lee2024deyo}.
+
+\begin{table}[!htbp]
+\caption{\enspace Tập dữ liệu đánh giá và mô hình nguồn trong lần chạy đã lưu với seed 2024. Số lượng mẫu của các nhóm được sắp xếp theo thứ tự \(g=0,1,2,3\).}
+\label{tab:hieu-datasets}
+\centering\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+& ColoredMNIST & Waterbirds \\
+\midrule
+Tệp đánh giá & \texttt{test.pt} & Tập kiểm thử HDF5 \\
+Số lượng ảnh & 20.000 & 5.794 \\
+Độ phân giải & \(28\times28\) & \(224\times224\) (đã đổi kích thước) \\
+Số ảnh mỗi nhóm & \(7155,3021,2929,6895\) & \(2255,2255,642,642\) \\
+Kiến trúc nguồn & ResNet-18-BN & ResNet-50-BN \\
+Trung bình các kênh & \((0.1307,0.1307,0)\) & \((0.485,0.456,0.406)\) \\
+Độ lệch chuẩn các kênh & \((0.3081,0.3081,0.3081)\) & \((0.229,0.224,0.225)\) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Quy trình đánh giá trực tuyến và phương pháp cơ sở}
+
+Trong lần chạy đã được xác nhận, các nhánh thực nghiệm được khởi tạo từ cùng một checkpoint của mô hình nguồn, sử dụng cùng thứ tự ảnh kiểm thử và cùng cách phân chia các lô dữ liệu (batch).
+
+Đối với mỗi lô dữ liệu, mô hình thực hiện dự đoán và đánh giá dựa trên trạng thái tại thời điểm bắt đầu lô, sau đó tiến hành thích nghi bằng các ảnh không có nhãn trong lô đó. Nhãn lớp và thuộc tính chỉ được sử dụng để tính toán các chỉ số đánh giá.
+
+Phương pháp cơ sở DeYO thực hiện thích nghi các tham số affine của lớp chuẩn hóa theo lô (Batch Normalization -- BN) trên dữ liệu đầu vào không được bổ sung prompt.
+
+Trong nhánh VP không ghép nối (uncoupled) đã được xác nhận, DeYO cũng sử dụng dữ liệu đầu vào không có prompt. Trong khi đó, VP sử dụng các mẫu và trọng số do DeYO lựa chọn để học một prompt RGB dùng chung cho các lô dữ liệu tiếp theo. Nếu không có mẫu nào được lựa chọn trong một lô dữ liệu, cả hai quá trình cập nhật đều được bỏ qua.
+
+Lần chạy đã lưu thực hiện kiểm tra tính nhất quán giữa các nhánh thực nghiệm thông qua checkpoint khởi tạo, thứ tự ảnh, giá trị băm của từng lô dữ liệu, kết quả dự đoán gốc của DeYO, mặt nạ lựa chọn mẫu và trạng thái cuối cùng của DeYO.
+
+\subsection{Lần chạy đã xác nhận và so sánh kích thước lưới mang tính khảo sát}
+
+Lần chạy đã lưu với seed 2024 sử dụng cấu hình không ghép nối với lưới kích thước \(16\times16\) và hệ số KL bằng không. Mã định danh của lần chạy là \texttt{20261116\_140552\_7fb45c}.
+
+VP tối thiểu hóa entropy biên có trọng số trên ba biến thể của ảnh đầu vào, bao gồm ảnh gốc, ảnh mức xám và ảnh được biến đổi màu sắc (color jitter).
+
+Lưới RGB dùng chung có kích thước \(3\times G\times G\), được khởi tạo bằng không và nội suy song tuyến tính (bilinear interpolation) về kích thước ảnh đầu vào. Sau mỗi lần cập nhật prompt, từng hệ số được chiếu về miền giá trị \([-\epsilon,\epsilon]\).
+
+Hai cấu hình lưới \(8\times8\) và \(16\times16\) lần lượt chứa 192 và 768 hệ số RGB.
+
+Phương pháp cơ sở DeYO trong triển khai hiện tại áp dụng bộ lọc entropy trên tập dữ liệu ColoredMNIST và sử dụng cùng một tốc độ học cho cả hai tập dữ liệu. Trong khi đó, Phụ lục E.3 của bài báo DeYO mô tả một quy trình thực nghiệm khác đối với ColoredMNIST~\cite{lee2024deyo}.
+
+\begin{table}[!htbp]
+\caption{\enspace Các thiết lập thực nghiệm đã được xác nhận với seed 2024. Các ngưỡng entropy được biểu diễn theo thứ tự (ngưỡng lọc entropy, ngưỡng entropy tham chiếu). PLPD là độ chênh lệch xác suất của nhãn giả (Pseudo-Label Probability Difference).}
+\label{tab:hieu-hyperparameters}
+\centering\small
+\begin{tabular}{@{}lp{0.69\linewidth}@{}}
+\toprule
+Thành phần & Thiết lập \\
+\midrule
+
+Luồng dữ liệu kiểm thử
+& Duyệt dữ liệu một lần theo thứ tự đã xáo trộn, kích thước batch bằng 64, giữ lại lô cuối cùng kể cả khi không đủ kích thước \\
+
+Tối ưu hóa DeYO
+& SGD, tốc độ học \(0.00125\), momentum \(0.9\), thực hiện một bước cập nhật cho mỗi lô có ít nhất một mẫu được lựa chọn \\
+
+Lựa chọn mẫu DeYO
+& Xáo trộn các vùng ảnh theo lưới \(4\times4\), ngưỡng PLPD bằng \(0.5\), kích hoạt các bộ lọc và trọng số dựa trên entropy và PLPD \\
+
+Ngưỡng entropy
+& ColoredMNIST \((\ln 2,\ln 2)\), Waterbirds \((0.5\ln 2,0.4\ln 2)\) \\
+
+Tối ưu hóa VP
+& SGD, tốc độ học \(0.02\), momentum và weight decay bằng không, giới hạn chuẩn \(L_2\) của gradient ở mức \(1\) \\
+
+Cấu trúc VP và biến thể ảnh
+& Lưới \(16\times16\), \(\epsilon=16/255\) trong miền giá trị điểm ảnh \([0,1]\), kích hoạt các phép biến đổi ảnh mạnh, hệ số color jitter bằng \(0.4\) \\
+
+Ghép nối và KL
+& \texttt{RGB\_COUPLED=False}, \texttt{RGB\_LAMBDA\_INV=0} \\
+
+Môi trường thực nghiệm
+& Kaggle, NVIDIA Tesla T4, PyTorch 2.11.0+cu130 \\
+
+\bottomrule
+\end{tabular}
+\end{table}
+
+Thực nghiệm mang tính khảo sát tiến hành so sánh phương pháp DeYO với hai cấu hình kích thước lưới VP thông qua hai đợt chạy độc lập.
+
+Đợt thứ nhất sử dụng các seed 2019, 2020 và 2021. Đợt thứ hai sử dụng các seed 2022, 2024, 2026, 2028, 2030, 2032 và 2034.
+
+Cả hai cấu hình lưới đều sử dụng nhãn lưu trữ thực nghiệm \texttt{deyo\_\allowbreak vp\_\allowbreak coupled}. Trạng thái của tham số ghép nối và giá trị hệ số KL trong các lần chạy lưới còn lại cần được xác minh thông qua các tệp cấu hình đã lưu tương ứng.
+
+\subsection{Các chỉ số đánh giá và phương pháp phân tích}
+
+Độ chính xác tổng thể (Micro Accuracy) được xác định bằng tỷ lệ số mẫu được dự đoán chính xác trên tổng số ảnh kiểm thử.
+
+Bên cạnh đó, chúng tôi báo cáo độ chính xác trung bình không trọng số của bốn nhóm (Average Group Accuracy) và giá trị độ chính xác thấp nhất trong số các nhóm (Worst Group Accuracy) đối với từng lần chạy.
+
+Tỷ lệ bao phủ nhóm (Group Coverage) được xác định bằng tỷ lệ số ảnh thuộc một nhóm được DeYO lựa chọn trên tổng số ảnh của nhóm đó.
+
+Mức thay đổi theo cặp của một chỉ số độ chính xác \(A\) tại seed \(s\) được xác định theo công thức:
+
+\[
+\Delta_s =
+A_{\mathrm{VP},s}
+-
+A_{\mathrm{DeYO},s}.
+\]
+
+Giá trị này được biểu diễn theo đơn vị điểm phần trăm (percentage points -- pp).
+
+Chúng tôi báo cáo độ lệch chuẩn mẫu (Standard Deviation -- SD), với mẫu số \(n-1\), trên tổng số 10 seed thực nghiệm.
+
+Khoảng tin cậy hai phía được xác định theo công thức:
+
+\[
+\bar{\Delta}
+\pm
+t_{0.975,9}
+\frac{\operatorname{SD}(\Delta)}{\sqrt{10}}.
+\]
+
+Trong đó, \(\bar{\Delta}\) là giá trị trung bình của mức thay đổi theo cặp, \(\operatorname{SD}(\Delta)\) là độ lệch chuẩn mẫu của các mức thay đổi và \(t_{0.975,9}\) là phân vị của phân phối Student với 9 bậc tự do.
+
+Khoảng tin cậy trên thể hiện mức độ bất định của kết quả giữa các lần chạy theo cặp. Các khoảng tin cậy này mang tính khảo sát và chưa được hiệu chỉnh cho việc thực hiện nhiều phép so sánh đồng thời.

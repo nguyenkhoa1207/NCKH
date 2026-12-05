@@ -1,0 +1,216 @@
+\section{Kết quả và thảo luận}
+% Hieu va Khoa: Bang ket qua theo seed, ablation va gioi han cua ket luan.
+\label{sec:hieu-results}
+
+\subsection{Kết quả thực nghiệm không ghép nối đã xác nhận với seed 2024}
+
+Với prompt không ghép nối (uncoupled) có kích thước \(16\times16\) và hệ số KL bằng không, độ chính xác của nhóm kém nhất tăng \(0.3191\) điểm phần trăm trên ColoredMNIST và \(0.3115\) điểm phần trăm trên Waterbirds (Bảng~\ref{tab:hieu-confirmed}).
+
+Độ chính xác tổng thể (Micro Accuracy) tăng \(0.1500\) điểm phần trăm trên ColoredMNIST và giảm \(0.0518\) điểm phần trăm trên Waterbirds.
+
+Mức giảm trên Waterbirds tương ứng với việc giảm ba dự đoán chính xác trên toàn bộ tập kiểm thử, trong khi nhóm có độ chính xác thấp nhất tăng thêm hai dự đoán chính xác trên tổng số 642 ảnh.
+
+Số lượng mẫu được lựa chọn trong Bảng~\ref{tab:hieu-groups} là nhất quán giữa các nhánh thực nghiệm.
+
+\begin{table}[!htbp]
+\caption{\enspace Độ chính xác (\%) với seed 2024 và cấu hình prompt không ghép nối \(16\times16\) đã được xác nhận. Mỗi tập dữ liệu tương ứng với một lần chạy theo cặp.}
+\label{tab:hieu-confirmed}
+\centering\small
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+Tập dữ liệu & Phương pháp & Micro & TB nhóm & Nhóm kém nhất \\
+\midrule
+ColoredMNIST & DeYO & 77.7550 & 79.8999 & 70.9790 \\
+ & VP $16\times16$ & 77.9050 & 79.9899 & 71.2980 \\
+Waterbirds & DeYO & 90.9734 & 87.4610 & 73.2087 \\
+ & VP $16\times16$ & 90.9216 & 87.5113 & 73.5202 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!htbp]
+\caption{\enspace Độ chính xác theo nhóm và tỷ lệ bao phủ lựa chọn mẫu của DeYO với seed 2024. Đối với cả hai phương pháp, nhóm có độ chính xác thấp nhất là \(g=3\) trên ColoredMNIST và \(g=2\) trên Waterbirds.}
+\label{tab:hieu-groups}
+\centering\small
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Tập dữ liệu & \(g\) & Số ảnh & DeYO (\%) & VP (\%) & Đã chọn & Bao phủ (\%) \\
+\midrule
+ColoredMNIST & 0 & 7,155 & 77.89 & 78.04 & 2,809 & 39.26 \\
+ & 1 & 3,021 & 90.53 & 90.86 & 1,024 & 33.90 \\
+ & 2 & 2,929 & 80.20 & 79.75 & 1,191 & 40.66 \\
+ & 3 & 6,895 & 70.98 & 71.30 & 3,050 & 44.23 \\
+Waterbirds & 0 & 2,255 & 98.36 & 98.31 & 50 & 2.22 \\
+ & 1 & 2,255 & 89.18 & 88.96 & 298 & 13.22 \\
+ & 2 & 642 & 73.21 & 73.52 & 201 & 31.31 \\
+ & 3 & 642 & 89.10 & 89.25 & 131 & 20.41 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{So sánh kích thước lưới trên 10 seed thực nghiệm}
+
+Bảng~\ref{tab:hieu-absolute} tổng hợp các giá trị độ chính xác tuyệt đối từ 60 bản ghi thực nghiệm đã lưu, tương ứng với các tổ hợp tập dữ liệu, kích thước lưới và seed.
+
+Các kết quả DeYO và VP với lưới \(16\times16\) tại seed 2024 trong dữ liệu lưu trữ trùng khớp với lần chạy đã được xác nhận trên cả ba chỉ số độ chính xác của hai tập dữ liệu. Các kết quả này chỉ được đưa vào phân tích 10 seed một lần nhằm tránh tính lặp.
+
+Độ chính xác tổng thể trung bình của DeYO trên ColoredMNIST có sự khác biệt giữa đợt thực nghiệm gồm ba seed và đợt thực nghiệm gồm bảy seed, với các giá trị tương ứng là \(77.83\%\) và \(75.66\%\).
+
+Việc thực hiện so sánh theo cặp tại từng seed cho phép tính đến sự khác biệt về mức độ chính xác của phương pháp cơ sở tại mỗi seed.
+
+\begin{table}[!htbp]
+\caption{\enspace Độ chính xác trong thực nghiệm khảo sát trên 10 seed (\%, giá trị trung bình \(\pm\) độ lệch chuẩn mẫu).}
+\label{tab:hieu-absolute}
+\centering\small
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+Tập dữ liệu & Phương pháp & Micro & TB nhóm & Nhóm kém nhất \\
+\midrule
+ColoredMNIST & DeYO & $76.308 \pm 1.711$ & $78.209 \pm 1.642$ & $68.433 \pm 2.265$ \\
+ & VP $8\times8$ & $76.471 \pm 1.700$ & $78.347 \pm 1.599$ & $68.626 \pm 2.213$ \\
+ & VP $16\times16$ & $76.397 \pm 1.724$ & $78.270 \pm 1.628$ & $68.592 \pm 2.306$ \\
+Waterbirds & DeYO & $91.275 \pm 0.314$ & $87.819 \pm 0.357$ & $73.287 \pm 1.182$ \\
+ & VP $8\times8$ & $91.193 \pm 0.292$ & $87.713 \pm 0.327$ & $73.084 \pm 1.342$ \\
+ & VP $16\times16$ & $91.187 \pm 0.307$ & $87.721 \pm 0.335$ & $73.193 \pm 1.296$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Cả hai kích thước lưới đều mang lại mức cải thiện trung bình nhỏ trên cả ba chỉ số đánh giá đối với ColoredMNIST. Ngược lại, cả hai cấu hình đều cho thấy mức suy giảm trung bình nhỏ trên cả ba chỉ số đối với Waterbirds (Bảng~\ref{tab:hieu-paired}).
+
+Mức cải thiện trung bình lớn nhất đối với độ chính xác của nhóm kém nhất là \(+0.193\) điểm phần trăm trên ColoredMNIST khi sử dụng cấu hình lưới thô hơn \(8\times8\).
+
+Trên Waterbirds, khoảng tin cậy khảo sát 95\% của mức thay đổi trung bình theo cặp đối với độ chính xác của nhóm kém nhất lần lượt là \([-0.645,+0.240]\) điểm phần trăm đối với lưới \(8\times8\) và \([-0.346,+0.160]\) điểm phần trăm đối với lưới \(16\times16\).
+
+\begin{table}[!htbp]
+\caption{\enspace Mức thay đổi theo cặp so với DeYO trong thực nghiệm khảo sát trên 10 seed (điểm phần trăm, giá trị trung bình \(\pm\) độ lệch chuẩn mẫu). Cột cuối cùng biểu thị số seed có mức thay đổi độ chính xác của nhóm kém nhất không âm, bao gồm cả trường hợp không thay đổi.}
+\label{tab:hieu-paired}
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Tập dữ liệu & Phương pháp & Micro & TB nhóm & Nhóm kém nhất & \(\Delta_{\mathrm{worst}}\geq0\) \\
+\midrule
+ColoredMNIST & VP $8\times8$ & $+0.163 \pm 0.136$ & $+0.137 \pm 0.184$ & $+0.193 \pm 0.264$ & 9/10 \\
+ & VP $16\times16$ & $+0.089 \pm 0.070$ & $+0.061 \pm 0.057$ & $+0.159 \pm 0.142$ & 9/10 \\
+Waterbirds & VP $8\times8$ & $-0.083 \pm 0.130$ & $-0.106 \pm 0.218$ & $-0.202 \pm 0.619$ & 6/10 \\
+ & VP $16\times16$ & $-0.088 \pm 0.112$ & $-0.098 \pm 0.111$ & $-0.093 \pm 0.354$ & 5/10 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Bảng~\ref{tab:hieu-per-seed} trình bày độ chính xác của nhóm kém nhất đối với phương pháp cơ sở DeYO và mức thay đổi theo cặp của từng seed trong thực nghiệm so sánh kích thước lưới.
+
+\begin{table}[!htbp]
+\caption{\enspace Độ chính xác của nhóm kém nhất theo từng seed trong thực nghiệm khảo sát. Kết quả DeYO được biểu diễn theo đơn vị phần trăm, trong khi các cột VP biểu diễn mức thay đổi theo cặp so với DeYO theo đơn vị điểm phần trăm.}
+\label{tab:hieu-per-seed}
+\centering\small
+\begin{tabular}{@{}rrrrrrr@{}}
+\toprule
+& \multicolumn{3}{c}{ColoredMNIST} & \multicolumn{3}{c}{Waterbirds} \\
+\cmidrule(lr){2-4}\cmidrule(l){5-7}
+Seed & DeYO & \(8\times8\) & \(16\times16\) & DeYO & \(8\times8\) & \(16\times16\) \\
+\midrule
+2019 & 70.297 & \(+0.131\) & \(+0.218\) & 73.209 & \(-0.623\) & \(-0.467\) \\
+2020 & 71.342 & \(+0.276\) & \(+0.174\) & 72.586 & 0.000 & 0.000 \\
+2021 & 68.745 & \(+0.682\) & \(+0.377\) & 72.274 & \(-0.623\) & \(-0.156\) \\
+2022 & 66.918 & \(+0.305\) & \(+0.145\) & 74.766 & \(+0.467\) & \(+0.467\) \\
+2024 & 70.979 & \(+0.116\) & \(+0.319\) & 73.209 & \(-1.246\) & \(+0.312\) \\
+2026 & 70.638 & \(-0.376\) & \(+0.034\) & 75.078 & \(-0.935\) & \(+0.156\) \\
+2028 & 65.569 & \(+0.160\) & \(+0.232\) & 71.028 & 0.000 & 0.000 \\
+2030 & 67.469 & \(+0.319\) & \(+0.087\) & 73.988 & \(+0.467\) & \(-0.623\) \\
+2032 & 65.395 & \(+0.247\) & \(+0.116\) & 73.209 & \(+0.467\) & \(-0.467\) \\
+2034 & 66.976 & \(+0.073\) & \(-0.116\) & 73.520 & 0.000 & \(-0.156\) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Độ nhạy theo kích thước lưới, sự thay đổi dự đoán và chi phí tính toán}
+
+\paragraph{Độ nhạy theo kích thước lưới.}
+
+Cấu hình lưới \(16\times16\) có độ lệch chuẩn mẫu của mức thay đổi theo cặp thấp hơn đối với cả độ chính xác tổng thể và độ chính xác của nhóm kém nhất trên hai tập dữ liệu (xem các giá trị độ lệch chuẩn theo cặp trong Bảng~\ref{tab:hieu-paired}).
+
+Đối với mức thay đổi độ chính xác của nhóm kém nhất, độ lệch chuẩn giảm từ \(0.264\) xuống \(0.142\) điểm phần trăm trên ColoredMNIST và từ \(0.619\) xuống \(0.354\) điểm phần trăm trên Waterbirds.
+
+Tuy nhiên, độ lệch chuẩn của giá trị độ chính xác tuyệt đối của nhóm kém nhất trên ColoredMNIST lại cao hơn khi sử dụng cấu hình lưới mịn hơn (Bảng~\ref{tab:hieu-absolute}).
+
+Cả sáu khoảng tin cậy khảo sát của chênh lệch trực tiếp giữa hai kích thước lưới đều chứa giá trị không (Bảng~\ref{tab:hieu-direct}).
+
+\begin{table}[!htbp]
+\caption{\enspace So sánh trực tiếp mang tính khảo sát giữa hai cấu hình lưới, tính bằng kết quả của \(16\times16\) trừ kết quả của \(8\times8\), ghép cặp theo seed (điểm phần trăm). Các khoảng tin cậy là khoảng tin cậy hai phía 95\% theo phân phối Student với 9 bậc tự do (\(t_9\)).}
+\label{tab:hieu-direct}
+\centering\small
+\begin{tabular}{@{}llrr@{}}
+\toprule
+Tập dữ liệu & Chỉ số & Chênh lệch TB & Khoảng tin cậy 95\% \\
+\midrule
+ColoredMNIST & Micro & ${-0.074}$ & $[-0.176, +0.028]$ \\
+ & TB nhóm & ${-0.076}$ & $[-0.198, +0.046]$ \\
+ & Nhóm kém nhất & ${-0.034}$ & $[-0.194, +0.125]$ \\
+Waterbirds & Micro & ${-0.005}$ & $[-0.096, +0.085]$ \\
+ & TB nhóm & ${+0.008}$ & $[-0.178, +0.194]$ \\
+ & Nhóm kém nhất & ${+0.109}$ & $[-0.466, +0.685]$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Phân tích sự thay đổi của các dự đoán.}
+
+Cấu hình lưới \(16\times16\) làm thay đổi trạng thái đúng hoặc sai của ít dự đoán hơn trên mỗi seed đối với cả hai tập dữ liệu (Bảng~\ref{tab:hieu-flips}).
+
+Mức thay đổi ròng về số lượng dự đoán chính xác là dương đối với cả hai kích thước lưới trên ColoredMNIST và âm đối với cả hai kích thước lưới trên Waterbirds.
+
+\begin{table}[!htbp]
+\caption{\enspace Số lượng dự đoán thay đổi trung bình trên mỗi seed so với DeYO trong thực nghiệm khảo sát trên 10 seed. Mức thay đổi ròng được tính bằng số dự đoán chuyển từ sai sang đúng trừ đi số dự đoán chuyển từ đúng sang sai.}
+\label{tab:hieu-flips}
+\centering\small
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+Tập dữ liệu & Kích thước lưới & Sai sang đúng & Đúng sang sai & Thay đổi ròng \\
+\midrule
+ColoredMNIST & \(8\times8\) & 298.7 & 266.2 & \(+32.5\) \\
+ & \(16\times16\) & 199.2 & 181.5 & \(+17.7\) \\
+Waterbirds & \(8\times8\) & 29.1 & 33.9 & \(-4.8\) \\
+ & \(16\times16\) & 22.1 & 27.2 & \(-5.1\) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Chi phí tính toán.}
+
+Trong đợt thực nghiệm đầu tiên, phương pháp VP yêu cầu thời gian xử lý xấp xỉ ba lần so với phương pháp cơ sở DeYO.
+
+Hai cấu hình kích thước lưới có thời gian thực thi và mức bộ nhớ cấp phát cực đại tương đương nhau (Bảng~\ref{tab:hieu-cost}).
+
+Các giá trị đo được báo cáo bao gồm chi phí ghi nhật ký phục vụ kiểm tra tính nhất quán của thực nghiệm và các lượt truyền xuôi bổ sung trong quy trình xử lý của VP.
+
+\begin{table}[!htbp]
+\caption{\enspace Chi phí tính toán được ghi nhận trong đợt thực nghiệm khảo sát đầu tiên (các seed 2019--2021), bao gồm chi phí ghi nhật ký kiểm tra.}
+\label{tab:hieu-cost}
+\centering\small
+\begin{tabular}{@{}llrr@{}}
+\toprule
+Tập dữ liệu & Phương pháp & Thời gian (s) & Bộ nhớ cực đại (MB) \\
+\midrule
+ColoredMNIST & DeYO & 11.5 & 178.0 \\
+ & VP \(8\times8\) & 35.6 & 180.4 \\
+ & VP \(16\times16\) & 36.1 & 180.4 \\
+Waterbirds & DeYO & 106.9 & 6084.5 \\
+ & VP \(8\times8\) & 358.9 & 6082.6 \\
+ & VP \(16\times16\) & 358.2 & 6082.6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Phạm vi và giới hạn của các kết quả thực nghiệm}
+
+Lần chạy đã được xác nhận cho thấy sự cải thiện về độ chính xác của nhóm kém nhất trên cả hai tập dữ liệu tại một seed cụ thể.
+
+Tuy nhiên, các mức thay đổi theo cặp trong thực nghiệm khảo sát trên nhiều seed có độ lớn tương đối nhỏ và phụ thuộc vào từng tập dữ liệu.
+
+Trong mỗi tập dữ liệu, các ảnh kiểm thử và checkpoint của mô hình được sử dụng lại giữa các seed. Do đó, các khoảng tin cậy được báo cáo phản ánh sự biến thiên giữa các lần chạy trong phạm vi quy trình đánh giá này.
+
+Để đánh giá riêng biệt ảnh hưởng của cơ chế ghép nối (coupling) và thành phần KL, cần thực hiện các thí nghiệm có kiểm soát, đồng thời lưu lại đầy đủ các tham số cấu hình tương ứng.
+
+Bên cạnh đó, các thí nghiệm can thiệp trực tiếp vào thuộc tính (attribute interventions) có thể giúp xác định liệu sự thay đổi trong kết quả dự đoán có phản ánh việc mô hình giảm sự phụ thuộc vào màu sắc chữ số trên ColoredMNIST hoặc môi trường nền trên Waterbirds hay không.
